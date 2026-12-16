@@ -1,0 +1,188 @@
+import * as THREE from 'three';
+import './style.css';
+
+const BLOCK_SIZE = 0.05;
+const COLORS = [0xff5f6d, 0xffc857, 0x63d6a8, 0x5fa8ff, 0xb58cff];
+const TABLE_DEFAULT = { width: 0.8, depth: 0.6, rotation: 0 };
+
+const ui = {
+  hero: document.querySelector('#welcome-card'),
+  enter: document.querySelector('#enter-ar'),
+  preview: document.querySelector('#desktop-preview'),
+  status: document.querySelector('#status-card'),
+  statusText: document.querySelector('#status-text'),
+  help: document.querySelector('#help-card'),
+  helpTitle: document.querySelector('#help-title'),
+  helpText: document.querySelector('#help-text'),
+  desktop: document.querySelector('#desktop-controls'),
+};
+
+const scene = new THREE.Scene();
+scene.background = null;
+const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.01, 30);
+camera.position.set(0, 1.35, 1.65);
+camera.lookAt(0, 0.35, 0);
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xc6e8ff, 0x152536, 2.2));
+const keyLight = new THREE.DirectionalLight(0xffffff, 2.7);
+keyLight.position.set(-1.5, 2.5, 1.3); scene.add(keyLight);
+
+const world = new THREE.Group(); scene.add(world);
+const table = new THREE.Group(); world.add(table);
+const tableTop = new THREE.Group(); table.add(tableTop);
+const grid = new THREE.Group(); table.add(grid);
+const tray = new THREE.Group(); world.add(tray);
+const placed = new THREE.Group(); world.add(placed);
+const setupButtons = new THREE.Group(); world.add(setupButtons);
+const persistentButtons = new THREE.Group(); world.add(persistentButtons);
+
+let tableState = { ...TABLE_DEFAULT, y: 0.35, x: 0, z: 0, confirmed: false, aligned: false };
+let setupMode = true;
+let desktopMode = false;
+let session = null;
+let handObjects = [];
+let pinchState = new Map();
+let held = null;
+let ghost = null;
+let hoverTarget = null;
+let dragging = false;
+const occupancy = new Map();
+
+function blockMaterial(color, opacity = 1) {
+  return new THREE.MeshStandardMaterial({ color, roughness: 0.72, metalness: 0.02, transparent: opacity < 1, opacity });
+}
+
+// All blocks are made here so this can be swapped for a GLB factory later.
+function createBlock(color, { ghost: isGhost = false } = {}) {
+  const group = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(BLOCK_SIZE * .96, BLOCK_SIZE * .96, BLOCK_SIZE * .96), blockMaterial(color, isGhost ? .28 : 1));
+  body.castShadow = true;
+  group.add(body);
+  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(BLOCK_SIZE * .965, BLOCK_SIZE * .965, BLOCK_SIZE * .965)), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: isGhost ? .28 : .3 }));
+  group.add(edges);
+  group.userData.color = color;
+  group.userData.block = true;
+  return group;
+}
+
+function makeLabel(text, color = '#eaf6ff') {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 96;
+  const ctx = c.getContext('2d'); ctx.clearRect(0, 0, c.width, c.height); ctx.font = '700 28px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = color; ctx.fillText(text, 128, 48);
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(.16, .06), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }));
+  mesh.position.y = .034; mesh.rotation.x = -Math.PI / 2; return mesh;
+}
+
+function makeControl(label, action, x, z, parent = setupButtons) {
+  const g = new THREE.Group(); g.position.set(x, .018, z); g.userData.action = action;
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(.12, .018, .065), new THREE.MeshStandardMaterial({ color: 0x17344c, roughness: .65 })); plate.userData.action = action;
+  g.add(plate, makeLabel(label)); parent.add(g); return g;
+}
+
+function rebuildTable() {
+  tableTop.clear(); grid.clear(); setupButtons.clear(); persistentButtons.clear();
+  table.position.set(tableState.x, tableState.y, tableState.z); table.rotation.y = tableState.rotation;
+  setupButtons.position.copy(table.position); setupButtons.rotation.y = table.rotation.y;
+  persistentButtons.position.copy(table.position); persistentButtons.rotation.y = table.rotation.y;
+  const top = new THREE.Mesh(new THREE.BoxGeometry(tableState.width, .018, tableState.depth), new THREE.MeshStandardMaterial({ color: 0x53d4cc, transparent: true, opacity: .22, roughness: .4 }));
+  top.userData.table = true; tableTop.add(top);
+  const lines = new THREE.GridHelper(Math.max(tableState.width, tableState.depth), Math.round(Math.max(tableState.width, tableState.depth) / BLOCK_SIZE), 0x79e4da, 0x4b8b9a);
+  lines.scale.set(tableState.width / Math.max(tableState.width, tableState.depth), 1, tableState.depth / Math.max(tableState.width, tableState.depth)); lines.position.y = .012; lines.material.transparent = true; lines.material.opacity = .3; grid.add(lines);
+  const controlsZ = tableState.depth / 2 + .12;
+  makeControl('− width', 'widthDown', -.22, controlsZ); makeControl('+ width', 'widthUp', -.07, controlsZ);
+  makeControl('− depth', 'depthDown', .09, controlsZ); makeControl('+ depth', 'depthUp', .24, controlsZ);
+  makeControl('↺', 'rotateLeft', -.22, controlsZ + .085); makeControl('↻', 'rotateRight', -.07, controlsZ + .085);
+  makeControl('height −', 'heightDown', .09, controlsZ + .085); makeControl('height +', 'heightUp', .24, controlsZ + .085);
+  makeControl('CONFIRM', 'confirm', 0, -tableState.depth / 2 - .12);
+  setupButtons.visible = setupMode;
+  grid.visible = setupMode || desktopMode;
+  if (tableState.confirmed && !setupMode) makeControl('RE-ALIGN', 'align', 0, -tableState.depth / 2 - .12, persistentButtons);
+  rebuildTray();
+}
+
+function rebuildTray() {
+  tray.clear(); tray.position.copy(table.position); tray.rotation.y = table.rotation.y;
+  const z = tableState.depth / 2 + .36;
+  COLORS.forEach((color, i) => { const b = createBlock(color); b.position.set((i - 2) * .075, .065, z); b.userData.tray = true; tray.add(b); });
+  const remove = new THREE.Mesh(new THREE.BoxGeometry(.18, .035, .08), new THREE.MeshStandardMaterial({ color: 0x9f4455, roughness: .75 })); remove.position.set(.32, .018, z); remove.userData.removeZone = true; tray.add(remove); tray.add(makeLabel('REMOVE', '#ffd7dc')).position.set(.32, .04, z);
+}
+
+function updateHelp() {
+  ui.help.classList.remove('hidden');
+  if (setupMode && !tableState.aligned) { ui.helpTitle.textContent = 'Place your tabletop'; ui.helpText.textContent = 'Pinch with your index fingertip just above the table center.'; }
+  else if (setupMode) { ui.helpTitle.textContent = 'Tune your tabletop'; ui.helpText.textContent = 'Pinch the floating controls, then confirm.'; }
+  else { ui.helpTitle.textContent = 'Build with pinch'; ui.helpText.textContent = 'Pinch a block, move it, and release to snap. Try the REMOVE zone.'; }
+}
+
+function setStatus(text, tone = 'good') { ui.status.classList.remove('hidden'); ui.statusText.textContent = text; document.querySelector('.status-dot').style.background = tone === 'bad' ? '#ff7180' : '#79e4da'; }
+
+function alignTable(point) { tableState.x = point.x; tableState.y = point.y - .018; tableState.z = point.z; tableState.aligned = true; rebuildTable(); updateHelp(); }
+function adjust(action) {
+  const step = .05;
+  if (action === 'widthUp') tableState.width = Math.min(1.4, tableState.width + step); if (action === 'widthDown') tableState.width = Math.max(.3, tableState.width - step);
+  if (action === 'depthUp') tableState.depth = Math.min(1.2, tableState.depth + step); if (action === 'depthDown') tableState.depth = Math.max(.3, tableState.depth - step);
+  if (action === 'heightUp') tableState.y += step; if (action === 'heightDown') tableState.y -= step;
+  if (action === 'rotateLeft') tableState.rotation -= Math.PI / 12; if (action === 'rotateRight') tableState.rotation += Math.PI / 12;
+  if (action === 'align') { setupMode = true; tableState.confirmed = false; tableState.aligned = desktopMode; }
+  if (action === 'confirm') { setupMode = false; tableState.confirmed = true; setupButtons.visible = false; grid.visible = false; setStatus('Table locked in place'); updateHelp(); }
+  rebuildTable();
+}
+
+function localCell(point) {
+  const inv = new THREE.Vector3(point.x - table.position.x, 0, point.z - table.position.z); inv.applyAxisAngle(new THREE.Vector3(0, 1, 0), -table.rotation.y);
+  const gx = Math.floor((inv.x + tableState.width / 2) / BLOCK_SIZE); const gz = Math.floor((inv.z + tableState.depth / 2) / BLOCK_SIZE);
+  const cols = Math.floor(tableState.width / BLOCK_SIZE); const rows = Math.floor(tableState.depth / BLOCK_SIZE);
+  if (gx < 0 || gz < 0 || gx >= cols || gz >= rows) return null;
+  return { gx, gz, cols, rows, localX: (gx + .5) * BLOCK_SIZE - tableState.width / 2, localZ: (gz + .5) * BLOCK_SIZE - tableState.depth / 2 };
+}
+function cellWorld(cell, height) { const p = new THREE.Vector3(cell.localX, .018 + BLOCK_SIZE / 2 + height * BLOCK_SIZE, cell.localZ).applyAxisAngle(new THREE.Vector3(0, 1, 0), table.rotation.y); return p.add(table.position); }
+function key(cell) { return `${cell.gx},${cell.gz}`; }
+
+function updateGhost(point) {
+  if (!held) return;
+  const cell = localCell(point); if (!cell) { ghost.visible = false; return; }
+  const k = key(cell); const height = occupancy.get(k) || 0; const p = cellWorld(cell, height); ghost.position.copy(p); ghost.visible = true; ghost.userData.valid = true; ghost.userData.cell = cell; ghost.userData.height = height;
+}
+function removeBlock(block) { if (!block) return; const k = block.userData.cell && key(block.userData.cell); if (k) { const list = occupancy.get(k) || 0; occupancy.set(k, Math.max(0, list - 1)); } placed.remove(block); }
+function pickNearest(point) {
+  let best = null; let dist = .075;
+  const candidates = [...tray.children, ...placed.children];
+  for (const b of candidates) { if (!b.userData.block) continue; const d = b.getWorldPosition(new THREE.Vector3()).distanceTo(point); if (d < dist) { dist = d; best = b; } }
+  if (best?.parent === placed) { const k = best.userData.cell && key(best.userData.cell); if (k) occupancy.set(k, Math.max(0, (occupancy.get(k) || 1) - 1)); }
+  return best;
+}
+function startHold(point) { held = pickNearest(point); if (!held) return; held.userData.originalPosition = held.position.clone(); held.userData.originalParent = held.parent; const color = held.userData.color; if (held.parent === tray) tray.remove(held); else placed.remove(held); ghost = createBlock(color, { ghost: true }); world.add(ghost); ghost.visible = false; updateGhost(point); dragging = true; }
+function finishHold(point) { if (!held) return; const removeZone = tray.children.find(x => x.userData.removeZone); const removePos = removeZone?.getWorldPosition(new THREE.Vector3()); if (removePos && point.distanceTo(removePos) < .12 && held.userData.originalParent === placed) { held = null; ghost?.removeFromParent(); ghost = null; dragging = false; return; } if (ghost?.visible && ghost.userData.valid) { const cell = ghost.userData.cell; const h = ghost.userData.height; held.position.copy(cellWorld(cell, h)); held.userData.cell = cell; held.userData.height = h; placed.add(held); occupancy.set(key(cell), h + 1); } else if (held.userData.originalParent === placed) { held.position.copy(held.userData.originalPosition); placed.add(held); occupancy.set(key(held.userData.cell), (held.userData.height || 0) + 1); } else tray.add(held); held = null; ghost?.removeFromParent(); ghost = null; dragging = false; }
+
+function fingertip(hand) { return hand?.joints?.['index-finger-tip'] || null; }
+function thumbtip(hand) { return hand?.joints?.['thumb-tip'] || null; }
+function getPinch(hand, id) { const index = fingertip(hand), thumb = thumbtip(hand); if (!index || !thumb) return false; return index.getWorldPosition(new THREE.Vector3()).distanceTo(thumb.getWorldPosition(new THREE.Vector3())) < .028; }
+function fingertipPoint(hand) { return fingertip(hand)?.getWorldPosition(new THREE.Vector3()) || null; }
+function processHands() {
+  for (const [i, hand] of handObjects.entries()) { const p = fingertipPoint(hand); if (!p) continue; const pinched = getPinch(hand, i); const was = pinchState.get(i) || false;
+    if (setupMode && !tableState.aligned && pinched && !was) alignTable(p);
+    if (setupMode && tableState.aligned && pinched && !was) { const hit = setupButtons.children.find(b => p.distanceTo(b.getWorldPosition(new THREE.Vector3())) < .09); if (hit) adjust(hit.userData.action); }
+    if (!setupMode && tableState.confirmed && pinched && !was) { const hit = persistentButtons.children.find(b => p.distanceTo(b.getWorldPosition(new THREE.Vector3())) < .09); if (hit) adjust(hit.userData.action); }
+    if (!setupMode && pinched && !was) startHold(p); if (!setupMode && !pinched && was) finishHold(p); if (!setupMode && pinched) updateGhost(p); pinchState.set(i, pinched); }
+}
+
+function desktopPoint(e) { const r = renderer.domElement.getBoundingClientRect(); const ndc = new THREE.Vector2((e.clientX-r.left)/r.width*2-1, -(e.clientY-r.top)/r.height*2+1); const ray = new THREE.Raycaster(); ray.setFromCamera(ndc,camera); const plane = new THREE.Plane(new THREE.Vector3(0,1,0), -table.position.y); const out = new THREE.Vector3(); ray.ray.intersectPlane(plane,out); return out; }
+renderer.domElement.addEventListener('pointerdown', e => { if (!desktopMode || setupMode) return; const p = desktopPoint(e); startHold(p); });
+renderer.domElement.addEventListener('pointermove', e => { if (!desktopMode || !dragging) return; updateGhost(desktopPoint(e)); });
+renderer.domElement.addEventListener('pointerup', e => { if (!desktopMode || !dragging) return; finishHold(desktopPoint(e)); });
+document.addEventListener('keydown', e => { if (e.key === 'Delete' && hoverTarget) removeBlock(hoverTarget); });
+
+ui.enter.addEventListener('click', async () => { if (!navigator.xr) { setStatus('WebXR is unavailable in this browser', 'bad'); return; } try { const supported = await navigator.xr.isSessionSupported('immersive-ar'); if (!supported) throw new Error('Immersive AR is not supported'); session = await navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['hand-tracking'], optionalFeatures: ['local-floor', 'dom-overlay'], domOverlay: { root: document.body } }); renderer.xr.setReferenceSpaceType('local-floor'); await renderer.xr.setSession(session); desktopMode = false; ui.hero.classList.add('hidden'); ui.desktop.classList.add('hidden'); setStatus('Hands connected · pinch above your table'); updateHelp(); session.addEventListener('end', () => { session = null; ui.hero.classList.remove('hidden'); ui.help.classList.add('hidden'); ui.status.classList.add('hidden'); }); } catch (e) { setStatus(`Could not start Mixed Reality: ${e.message}`, 'bad'); } });
+ui.preview.addEventListener('click', () => { desktopMode = true; setupMode = false; tableState.aligned = true; tableState.confirmed = true; tableState.y = .35; rebuildTable(); ui.hero.classList.add('hidden'); ui.desktop.classList.remove('hidden'); setStatus('Desktop preview · table ready'); updateHelp(); });
+document.querySelectorAll('[data-action]').forEach(b => b.addEventListener('click', () => adjust(b.dataset.action)));
+
+rebuildTable(); updateHelp();
+window.addEventListener('resize', () => { camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth,innerHeight); });
+function animate() { processHands(); renderer.render(scene,camera); }
+renderer.setAnimationLoop(animate);
+for (let i=0;i<2;i++) { const h = renderer.xr.getHand(i); handObjects.push(h); scene.add(h); }

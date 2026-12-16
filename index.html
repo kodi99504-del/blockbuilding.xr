@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#09121c" />
+    <title>BlockBloom MR</title>
+  </head>
+  <body>
+    <main id="hud" aria-live="polite">
+      <section class="hero" id="welcome-card">
+        <div class="eyebrow">BLOCKBLOOM / MIXED REALITY</div>
+        <h1>Build a tiny world on your table.</h1>
+        <p>Put your index fingertip just above the table center, then pinch. Your table becomes the build surface.</p>
+        <div class="actions">
+          <button id="enter-ar" class="primary">Enter Mixed Reality</button>
+          <button id="desktop-preview" class="secondary">Desktop Preview</button>
+        </div>
+        <p class="fine">Quest 3 / 3S · Quest Browser · hand tracking required</p>
+      </section>
+
+      <section class="status-card hidden" id="status-card">
+        <span class="status-dot"></span><span id="status-text">Ready</span>
+      </section>
+
+      <section class="help-card hidden" id="help-card">
+        <strong id="help-title">Table setup</strong>
+        <span id="help-text">Pinch above your table center to place the surface.</span>
+      </section>
+
+      <section class="desktop-controls hidden" id="desktop-controls">
+        <button data-action="confirm">Confirm table</button>
+        <button data-action="align">Re-align table</button>
+        <button data-action="grid">Toggle grid</button>
+        <span class="desktop-hint">Drag with the mouse to orbit · click blocks to pick up · press Delete to remove</span>
+      </section>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
