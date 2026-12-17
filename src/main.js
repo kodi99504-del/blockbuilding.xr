@@ -52,6 +52,7 @@ let held = null;
 let ghost = null;
 let hoverTarget = null;
 let dragging = false;
+let tableDrag = null;
 const occupancy = new Map();
 
 function blockMaterial(color, opacity = 1) {
@@ -86,9 +87,7 @@ function makeControl(label, action, x, z, parent = setupButtons) {
 
 function rebuildTable() {
   tableTop.clear(); grid.clear(); setupButtons.clear(); persistentButtons.clear();
-  table.position.set(tableState.x, tableState.y, tableState.z); table.rotation.y = tableState.rotation;
-  setupButtons.position.copy(table.position); setupButtons.rotation.y = table.rotation.y;
-  persistentButtons.position.copy(table.position); persistentButtons.rotation.y = table.rotation.y;
+  syncTableTransform();
   const top = new THREE.Mesh(new THREE.BoxGeometry(tableState.width, .018, tableState.depth), new THREE.MeshStandardMaterial({ color: 0x53d4cc, transparent: true, opacity: .22, roughness: .4 }));
   top.userData.table = true; tableTop.add(top);
   const lines = new THREE.GridHelper(Math.max(tableState.width, tableState.depth), Math.round(Math.max(tableState.width, tableState.depth) / BLOCK_SIZE), 0x79e4da, 0x4b8b9a);
@@ -105,6 +104,13 @@ function rebuildTable() {
   rebuildTray();
 }
 
+function syncTableTransform() {
+  table.position.set(tableState.x, tableState.y, tableState.z); table.rotation.y = tableState.rotation;
+  setupButtons.position.copy(table.position); setupButtons.rotation.y = table.rotation.y;
+  persistentButtons.position.copy(table.position); persistentButtons.rotation.y = table.rotation.y;
+  tray.position.copy(table.position); tray.rotation.y = table.rotation.y;
+}
+
 function rebuildTray() {
   tray.clear(); tray.position.copy(table.position); tray.rotation.y = table.rotation.y;
   const z = tableState.depth / 2 + .36;
@@ -115,13 +121,27 @@ function rebuildTray() {
 function updateHelp() {
   ui.help.classList.remove('hidden');
   if (setupMode && !tableState.aligned) { ui.helpTitle.textContent = 'Place your tabletop'; ui.helpText.textContent = 'Pinch with your index fingertip just above the table center.'; }
-  else if (setupMode) { ui.helpTitle.textContent = 'Tune your tabletop'; ui.helpText.textContent = 'Pinch the floating controls, then confirm.'; }
+  else if (setupMode) { ui.helpTitle.textContent = 'Move your tabletop'; ui.helpText.textContent = 'Pinch the translucent surface and drag it. Use the controls for fine tuning, then confirm.'; }
   else { ui.helpTitle.textContent = 'Build with pinch'; ui.helpText.textContent = 'Pinch a block, move it, and release to snap. Try the REMOVE zone.'; }
 }
 
 function setStatus(text, tone = 'good') { ui.status.classList.remove('hidden'); ui.statusText.textContent = text; document.querySelector('.status-dot').style.background = tone === 'bad' ? '#ff7180' : '#79e4da'; }
 
-function alignTable(point) { tableState.x = point.x; tableState.y = point.y - .018; tableState.z = point.z; tableState.aligned = true; rebuildTable(); updateHelp(); }
+function alignTable(point) { tableState.x = point.x; tableState.y = point.y - .018; tableState.z = point.z; tableState.aligned = true; tableDrag = null; rebuildTable(); updateHelp(); }
+function tableContainsPoint(point, margin = .07) {
+  const local = new THREE.Vector3(point.x - table.position.x, 0, point.z - table.position.z).applyAxisAngle(new THREE.Vector3(0, 1, 0), -table.rotation.y);
+  return Math.abs(local.x) <= tableState.width / 2 + margin && Math.abs(local.z) <= tableState.depth / 2 + margin && Math.abs(point.y - (table.position.y + .018)) < .14;
+}
+function beginTableDrag(handIndex, point) {
+  tableDrag = { handIndex, offset: point.clone().sub(table.position) };
+  setStatus('Dragging tabletop · release to place');
+}
+function updateTableDrag(point) {
+  if (!tableDrag) return;
+  const target = point.clone().sub(tableDrag.offset);
+  tableState.x = target.x; tableState.y = target.y; tableState.z = target.z;
+  syncTableTransform();
+}
 function adjust(action) {
   const step = .05;
   if (action === 'widthUp') tableState.width = Math.min(1.4, tableState.width + step); if (action === 'widthDown') tableState.width = Math.max(.3, tableState.width - step);
@@ -166,7 +186,13 @@ function fingertipPoint(hand) { return fingertip(hand)?.getWorldPosition(new THR
 function processHands() {
   for (const [i, hand] of handObjects.entries()) { const p = fingertipPoint(hand); if (!p) continue; const pinched = getPinch(hand, i); const was = pinchState.get(i) || false;
     if (setupMode && !tableState.aligned && pinched && !was) alignTable(p);
-    if (setupMode && tableState.aligned && pinched && !was) { const hit = setupButtons.children.find(b => p.distanceTo(b.getWorldPosition(new THREE.Vector3())) < .09); if (hit) adjust(hit.userData.action); }
+    if (setupMode && tableState.aligned && pinched && !was) {
+      const hit = setupButtons.children.find(b => p.distanceTo(b.getWorldPosition(new THREE.Vector3())) < .09);
+      if (hit) adjust(hit.userData.action);
+      else if (tableContainsPoint(p)) beginTableDrag(i, p);
+    }
+    if (setupMode && tableDrag?.handIndex === i && pinched) updateTableDrag(p);
+    if (setupMode && tableDrag?.handIndex === i && !pinched && was) { tableDrag = null; setStatus('Table position set'); }
     if (!setupMode && tableState.confirmed && pinched && !was) { const hit = persistentButtons.children.find(b => p.distanceTo(b.getWorldPosition(new THREE.Vector3())) < .09); if (hit) adjust(hit.userData.action); }
     if (!setupMode && pinched && !was) startHold(p); if (!setupMode && !pinched && was) finishHold(p); if (!setupMode && pinched) updateGhost(p); pinchState.set(i, pinched); }
 }
