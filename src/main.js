@@ -92,11 +92,8 @@ function rebuildTable() {
   top.userData.table = true; tableTop.add(top);
   const lines = new THREE.GridHelper(Math.max(tableState.width, tableState.depth), Math.round(Math.max(tableState.width, tableState.depth) / BLOCK_SIZE), 0x79e4da, 0x4b8b9a);
   lines.scale.set(tableState.width / Math.max(tableState.width, tableState.depth), 1, tableState.depth / Math.max(tableState.width, tableState.depth)); lines.position.y = .012; lines.material.transparent = true; lines.material.opacity = .3; grid.add(lines);
-  const controlsZ = tableState.depth / 2 + .12;
-  makeControl('− width', 'widthDown', -.22, controlsZ); makeControl('+ width', 'widthUp', -.07, controlsZ);
-  makeControl('− depth', 'depthDown', .09, controlsZ); makeControl('+ depth', 'depthUp', .24, controlsZ);
-  makeControl('↺', 'rotateLeft', -.22, controlsZ + .085); makeControl('↻', 'rotateRight', -.07, controlsZ + .085);
-  makeControl('height −', 'heightDown', .09, controlsZ + .085); makeControl('height +', 'heightUp', .24, controlsZ + .085);
+  // The tabletop is positioned by pinching and physically dragging it. Keep one
+  // confirmation control in-world, without requiring button presses for placement.
   makeControl('CONFIRM', 'confirm', 0, -tableState.depth / 2 - .12);
   setupButtons.visible = setupMode;
   grid.visible = setupMode || desktopMode;
@@ -121,17 +118,13 @@ function rebuildTray() {
 function updateHelp() {
   ui.help.classList.remove('hidden');
   if (setupMode && !tableState.aligned) { ui.helpTitle.textContent = 'Place your tabletop'; ui.helpText.textContent = 'Pinch with your index fingertip just above the table center.'; }
-  else if (setupMode) { ui.helpTitle.textContent = 'Move your tabletop'; ui.helpText.textContent = 'Pinch the translucent surface and drag it. Use the controls for fine tuning, then confirm.'; }
+  else if (setupMode) { ui.helpTitle.textContent = 'Move your tabletop'; ui.helpText.textContent = 'Pinch anywhere, move your hand to position the surface precisely, then release and confirm.'; }
   else { ui.helpTitle.textContent = 'Build with pinch'; ui.helpText.textContent = 'Pinch a block, move it, and release to snap. Try the REMOVE zone.'; }
 }
 
 function setStatus(text, tone = 'good') { ui.status.classList.remove('hidden'); ui.statusText.textContent = text; document.querySelector('.status-dot').style.background = tone === 'bad' ? '#ff7180' : '#79e4da'; }
 
 function alignTable(point) { tableState.x = point.x; tableState.y = point.y - .018; tableState.z = point.z; tableState.aligned = true; tableDrag = null; rebuildTable(); updateHelp(); }
-function tableContainsPoint(point, margin = .07) {
-  const local = new THREE.Vector3(point.x - table.position.x, 0, point.z - table.position.z).applyAxisAngle(new THREE.Vector3(0, 1, 0), -table.rotation.y);
-  return Math.abs(local.x) <= tableState.width / 2 + margin && Math.abs(local.z) <= tableState.depth / 2 + margin && Math.abs(point.y - (table.position.y + .018)) < .14;
-}
 function beginTableDrag(handIndex, point) {
   tableDrag = { handIndex, offset: point.clone().sub(table.position) };
   setStatus('Dragging tabletop · release to place');
@@ -185,11 +178,11 @@ function getPinch(hand, id) { const index = fingertip(hand), thumb = thumbtip(ha
 function fingertipPoint(hand) { return fingertip(hand)?.getWorldPosition(new THREE.Vector3()) || null; }
 function processHands() {
   for (const [i, hand] of handObjects.entries()) { const p = fingertipPoint(hand); if (!p) continue; const pinched = getPinch(hand, i); const was = pinchState.get(i) || false;
-    if (setupMode && !tableState.aligned && pinched && !was) alignTable(p);
+    if (setupMode && !tableState.aligned && pinched && !was) { alignTable(p); beginTableDrag(i, p); }
     if (setupMode && tableState.aligned && pinched && !was) {
       const hit = setupButtons.children.find(b => p.distanceTo(b.getWorldPosition(new THREE.Vector3())) < .09);
       if (hit) adjust(hit.userData.action);
-      else if (tableContainsPoint(p)) beginTableDrag(i, p);
+      else beginTableDrag(i, p);
     }
     if (setupMode && tableDrag?.handIndex === i && pinched) updateTableDrag(p);
     if (setupMode && tableDrag?.handIndex === i && !pinched && was) { tableDrag = null; setStatus('Table position set'); }
