@@ -6,6 +6,7 @@ const TABLE_DRAG_DEADZONE = 0.02;
 const TABLE_DRAG_SMOOTHING = 0.35;
 const COLORS = [0xff5f6d, 0xffc857, 0x63d6a8, 0x5fa8ff, 0xb58cff];
 const TABLE_DEFAULT = { width: 0.8, depth: 0.6, rotation: 0 };
+const HAND_JOINTS = ['wrist', 'thumb-metacarpal', 'thumb-phalanx-proximal', 'thumb-phalanx-distal', 'thumb-tip', 'index-finger-metacarpal', 'index-finger-phalanx-proximal', 'index-finger-phalanx-intermediate', 'index-finger-phalanx-distal', 'index-finger-tip', 'middle-finger-metacarpal', 'middle-finger-phalanx-proximal', 'middle-finger-phalanx-intermediate', 'middle-finger-phalanx-distal', 'middle-finger-tip', 'ring-finger-metacarpal', 'ring-finger-phalanx-proximal', 'ring-finger-phalanx-intermediate', 'ring-finger-phalanx-distal', 'ring-finger-tip', 'pinky-finger-metacarpal', 'pinky-finger-phalanx-proximal', 'pinky-finger-phalanx-intermediate', 'pinky-finger-phalanx-distal', 'pinky-finger-tip'];
 
 const ui = {
   hero: document.querySelector('#welcome-card'),
@@ -61,6 +62,21 @@ const occupancy = new Map();
 
 function blockMaterial(color, opacity = 1) {
   return new THREE.MeshStandardMaterial({ color, roughness: 0.72, metalness: 0.02, transparent: opacity < 1, opacity });
+}
+
+function addHandHighlight(hand) {
+  if (hand.userData.handHighlightAdded) return;
+  const jointMaterial = new THREE.MeshBasicMaterial({ color: 0x79e4da, transparent: true, opacity: .72, depthTest: false });
+  const fingertipMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .95, depthTest: false });
+  for (const name of HAND_JOINTS) {
+    const joint = hand.joints?.[name];
+    if (!joint) continue;
+    const isTip = name.endsWith('-tip');
+    const marker = new THREE.Mesh(new THREE.SphereGeometry(isTip ? .012 : .007, 8, 8), isTip ? fingertipMaterial : jointMaterial);
+    marker.renderOrder = 20;
+    joint.add(marker);
+  }
+  hand.userData.handHighlightAdded = true;
 }
 
 // All blocks are made here so this can be swapped for a GLB factory later.
@@ -196,7 +212,7 @@ function thumbtip(hand) { return hand?.joints?.['thumb-tip'] || null; }
 function getPinch(hand, id) { const index = fingertip(hand), thumb = thumbtip(hand); if (!index || !thumb) return false; return index.getWorldPosition(new THREE.Vector3()).distanceTo(thumb.getWorldPosition(new THREE.Vector3())) < .028; }
 function fingertipPoint(hand) { return fingertip(hand)?.getWorldPosition(new THREE.Vector3()) || null; }
 function processHands() {
-  for (const [i, hand] of handObjects.entries()) { const p = fingertipPoint(hand); if (!p) continue; const pinched = getPinch(hand, i); const was = pinchState.get(i) || false;
+  for (const [i, hand] of handObjects.entries()) { if (!hand.userData.handHighlightAdded) addHandHighlight(hand); const p = fingertipPoint(hand); if (!p) continue; const pinched = getPinch(hand, i); const was = pinchState.get(i) || false;
     if (setupMode && !tableState.aligned && pinched && !was) { alignTable(p); beginTableDrag(i, p); }
     if (setupMode && tableState.aligned && pinched && !was) {
       const confirmHit = confirmButton.children.find(b => p.distanceTo(b.getWorldPosition(new THREE.Vector3())) < .18);
@@ -239,3 +255,4 @@ function spawnTableInFront() {
 function animate() { processHands(); renderer.render(scene,camera); if (session && !tableState.spawnedInFront) spawnTableInFront(); }
 renderer.setAnimationLoop(animate);
 for (let i=0;i<2;i++) { const h = renderer.xr.getHand(i); handObjects.push(h); scene.add(h); }
+for (const hand of handObjects) addHandHighlight(hand);
