@@ -36,9 +36,9 @@ The production output is `dist/`.
 - [ ] Confirm the browser grants camera passthrough and hand tracking.
 - [ ] Tap **Enter Mixed Reality** and verify the page stays transparent with the real room visible.
 - [ ] Hold the index fingertip just above the real table center and pinch once. Confirm the translucent grid follows that position.
-- [ ] While setup is active, pinch the translucent tabletop and drag it with your hand. Release to set its position and height.
 - [ ] Pinch-drag the tabletop to refine its position and height. Confirm **CONFIRM** hides the grid and fixes the table.
-- [ ] Pinch the in-world **RE-ALIGN** button to place the table again when iterating.
+- [ ] Confirm the tabletop starts roughly 80 cm in front of the headset, then use pinch-drag for precise placement.
+- [ ] Reload the page to deliberately start a new tabletop setup. The confirmed XR tabletop has no in-world unlock control.
 - [ ] Pinch and hold a tray block, move it over the grid, and release. Confirm the ghost snaps to a cell.
 - [ ] Stack a second block on top of an existing block. Confirm blocks never overlap.
 - [ ] Pick up a placed block again and release it in another cell. Test the red REMOVE zone.
