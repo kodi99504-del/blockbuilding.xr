@@ -181,7 +181,7 @@ function processHands() {
     if (setupMode && tableState.aligned && pinched && !was) {
       const hit = setupButtons.children.find(b => p.distanceTo(b.getWorldPosition(new THREE.Vector3())) < .09);
       if (hit) adjust(hit.userData.action);
-      else beginTableDrag(i, p);
+      else if (!tableDrag) beginTableDrag(i, p);
     }
     if (setupMode && tableDrag?.handIndex === i && pinched) updateTableDrag(p);
     if (setupMode && tableDrag?.handIndex === i && !pinched && was) { tableDrag = null; setStatus('Table position set'); }
