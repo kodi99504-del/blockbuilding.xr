@@ -66,17 +66,19 @@ function blockMaterial(color, opacity = 1) {
 
 function addHandHighlight(hand) {
   if (hand.userData.handHighlightAdded) return;
-  const jointMaterial = new THREE.MeshBasicMaterial({ color: 0x79e4da, transparent: true, opacity: .72, depthTest: false });
-  const fingertipMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .95, depthTest: false });
+  const jointMaterial = new THREE.MeshBasicMaterial({ color: 0x23f4df, transparent: true, opacity: .95, depthTest: false, depthWrite: false });
+  const fingertipMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1, depthTest: false, depthWrite: false });
+  let added = 0;
   for (const name of HAND_JOINTS) {
     const joint = hand.joints?.[name];
     if (!joint) continue;
     const isTip = name.endsWith('-tip');
-    const marker = new THREE.Mesh(new THREE.SphereGeometry(isTip ? .012 : .007, 8, 8), isTip ? fingertipMaterial : jointMaterial);
+    const marker = new THREE.Mesh(new THREE.SphereGeometry(isTip ? .018 : .01, 8, 8), isTip ? fingertipMaterial : jointMaterial);
     marker.renderOrder = 20;
     joint.add(marker);
+    added += 1;
   }
-  hand.userData.handHighlightAdded = true;
+  if (added > 0) hand.userData.handHighlightAdded = true;
 }
 
 // All blocks are made here so this can be swapped for a GLB factory later.
@@ -137,8 +139,8 @@ function syncTableTransform() {
 }
 
 function rebuildTray() {
-  tray.clear(); tray.position.copy(table.position); tray.rotation.y = table.rotation.y;
-  const z = tableState.depth / 2 + .36;
+  tray.clear(); tray.position.copy(table.position); tray.rotation.y = table.rotation.y; tray.visible = tableState.confirmed || desktopMode;
+  const z = tableState.depth / 2 + .075;
   COLORS.forEach((color, i) => { const b = createBlock(color); b.position.set((i - 2) * .075, .065, z); b.userData.tray = true; tray.add(b); });
   const remove = new THREE.Mesh(new THREE.BoxGeometry(.18, .035, .08), new THREE.MeshStandardMaterial({ color: 0x9f4455, roughness: .75 })); remove.position.set(.32, .018, z); remove.userData.removeZone = true; tray.add(remove); tray.add(makeLabel('REMOVE', '#ffd7dc')).position.set(.32, .04, z);
 }
