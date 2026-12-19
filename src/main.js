@@ -298,7 +298,8 @@ function updateCursor(point, cell, valid, hand = null) {
   placementCursor.position.copy(target);
   cursorRing.material.color.setHex(valid ? 0x79e4da : 0xff365f);
   if (hand) {
-    const start = handAnchorPoint(hand);
+    const pointerJoint = hand?.joints?.['index-finger-phalanx-distal'] || hand?.joints?.['index-finger-phalanx-intermediate'] || hand?.joints?.['index-finger-tip'];
+    const start = pointerJoint?.getWorldPosition(new THREE.Vector3()) || handAnchorPoint(hand);
     if (start) {
       pointerBeam.geometry.setAttribute('position', new THREE.Float32BufferAttribute([
         start.x, start.y, start.z, target.x, target.y, target.z,
@@ -364,9 +365,8 @@ function fingertip(hand) { return hand?.joints?.['index-finger-tip'] || null; }
 function thumbtip(hand) { return hand?.joints?.['thumb-tip'] || null; }
 function getPinch(hand, id) { const index = fingertip(hand), thumb = thumbtip(hand); if (!index || !thumb) return false; return index.getWorldPosition(new THREE.Vector3()).distanceTo(thumb.getWorldPosition(new THREE.Vector3())) < .028; }
 function fingertipPoint(hand) { return fingertip(hand)?.getWorldPosition(new THREE.Vector3()) || null; }
-// Use the palm to track a held block. The index fingertip changes position as
-// the finger curls into a pinch, so using it during a drag makes the cursor
-// jump before the user's hand has actually moved.
+// Use the palm only for translating a held block. The pointer itself follows
+// the index finger so the wrist does not need to bend toward the tabletop.
 function handAnchorPoint(hand) {
   const joints = ['wrist', 'index-finger-metacarpal', 'middle-finger-metacarpal'];
   const points = joints.map(name => hand?.joints?.[name]?.getWorldPosition(new THREE.Vector3())).filter(Boolean);
@@ -392,15 +392,12 @@ function pinchPlacement(hand, fallback) {
   return pinchDrag.smoothedPlacement.clone();
 }
 function pointerPoint(hand) {
-  const wrist = hand?.joints?.wrist?.getWorldPosition(new THREE.Vector3());
-  const metacarpal = hand?.joints?.['index-finger-metacarpal']?.getWorldPosition(new THREE.Vector3());
-  const proximal = hand?.joints?.['index-finger-phalanx-proximal']?.getWorldPosition(new THREE.Vector3());
-  const origin = handAnchorPoint(hand);
-  if (!wrist || !metacarpal || !origin) return null;
-
-  const palmDirection = metacarpal.clone().sub(wrist).normalize();
-  const fingerDirection = proximal ? proximal.clone().sub(metacarpal).normalize() : palmDirection.clone();
-  const direction = palmDirection.multiplyScalar(.7).add(fingerDirection.multiplyScalar(.3)).normalize();
+  const tip = fingertip(hand)?.getWorldPosition(new THREE.Vector3());
+  const distal = hand?.joints?.['index-finger-phalanx-distal']?.getWorldPosition(new THREE.Vector3());
+  const intermediate = hand?.joints?.['index-finger-phalanx-intermediate']?.getWorldPosition(new THREE.Vector3());
+  const origin = distal || intermediate || tip;
+  const direction = tip && origin ? tip.clone().sub(origin).normalize() : null;
+  if (!origin || !direction || direction.lengthSq() < .01) return null;
   const smoothed = hand.userData.pointerDirection;
   if (smoothed) smoothed.lerp(direction, .4).normalize();
   else hand.userData.pointerDirection = direction.clone();
@@ -414,7 +411,8 @@ function processHands() {
   for (const [i, hand] of handObjects.entries()) {
     if (hand.userData.handedness && hand.userData.handedness !== 'right') { pinchState.set(i, false); continue; }
     if (!hand.userData.handHighlightAdded) addHandHighlight(hand);
-    const p = fingertipPoint(hand); if (!p) continue; const placement = pointerPoint(hand); const pinched = getPinch(hand, i); const was = pinchState.get(i) || false; const wasSetupMode = setupMode;
+    const p = fingertipPoint(hand); if (!p) continue; const rawPlacement = pointerPoint(hand); const pinched = getPinch(hand, i); const was = pinchState.get(i) || false; const placement = pinched && !was && hand.userData.lastPointerPoint ? hand.userData.lastPointerPoint.clone() : rawPlacement; const wasSetupMode = setupMode;
+    if (!pinched && rawPlacement) hand.userData.lastPointerPoint = rawPlacement.clone();
     if (setupMode && !tableState.aligned && pinched && !was) { alignTable(p); beginTableDrag(i, p, hand); }
     if (setupMode && tableState.aligned && pinched && !was) {
       const setupPoint = placement || p;
