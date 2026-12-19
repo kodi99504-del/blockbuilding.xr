@@ -140,15 +140,11 @@ function syncTableTransform() {
 
 function rebuildTray() {
   tray.clear(); tray.visible = tableState.confirmed || desktopMode;
-  const viewer = (session ? renderer.xr.getCamera(camera) : camera).getWorldPosition(new THREE.Vector3());
-  const towardViewer = new THREE.Vector3(viewer.x - table.position.x, 0, viewer.z - table.position.z);
-  if (towardViewer.lengthSq() < .001) towardViewer.set(0, 0, 1);
-  towardViewer.normalize();
-  const nearEdge = tableState.depth / 2 + .075;
-  tray.position.copy(table.position).add(towardViewer.clone().multiplyScalar(nearEdge));
-  tray.rotation.y = Math.atan2(towardViewer.x, towardViewer.z);
-  COLORS.forEach((color, i) => { const b = createBlock(color); b.position.set((i - 2) * .075, .065, 0); b.userData.tray = true; tray.add(b); });
-  const remove = new THREE.Mesh(new THREE.BoxGeometry(.18, .035, .08), new THREE.MeshStandardMaterial({ color: 0x9f4455, roughness: .75 })); remove.position.set(.32, .018, 0); remove.userData.removeZone = true; tray.add(remove); tray.add(makeLabel('REMOVE', '#ffd7dc')).position.set(.32, .04, 0);
+  tray.position.copy(table.position); tray.rotation.y = table.rotation.y;
+  const z = tableState.depth / 2 - .075;
+  const trayY = .043;
+  COLORS.forEach((color, i) => { const b = createBlock(color); b.position.set((i - 2) * .075, trayY, z); b.userData.tray = true; tray.add(b); });
+  const remove = new THREE.Mesh(new THREE.BoxGeometry(.18, .035, .08), new THREE.MeshStandardMaterial({ color: 0x9f4455, roughness: .75 })); remove.position.set(.32, .018, z); remove.userData.removeZone = true; tray.add(remove); tray.add(makeLabel('REMOVE', '#ffd7dc')).position.set(.32, .04, z);
 }
 
 function updateHelp() {
