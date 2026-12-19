@@ -150,8 +150,8 @@ function rebuildTray() {
 function updateHelp() {
   ui.help.classList.remove('hidden');
   if (setupMode && !tableState.aligned) { ui.helpTitle.textContent = 'Place your tabletop'; ui.helpText.textContent = 'Pinch with your index fingertip just above the table center.'; }
-  else if (setupMode) { ui.helpTitle.textContent = 'Move your tabletop'; ui.helpText.textContent = 'Pinch anywhere, move your hand to position the surface precisely, then release and confirm.'; }
-  else { ui.helpTitle.textContent = 'Build with pinch'; ui.helpText.textContent = 'Pinch a block, move it, and release. It snaps to the visible grid. Reload to set a new tabletop.'; }
+  else if (setupMode) { ui.helpTitle.textContent = 'Move your tabletop'; ui.helpText.textContent = 'Use your right hand. Pinch anywhere, move your hand to position the surface precisely, then release and confirm.'; }
+  else { ui.helpTitle.textContent = 'Build with pinch'; ui.helpText.textContent = 'Use your right hand to pinch a block, move it, and release. It snaps to the visible grid.'; }
   ui.confirm.classList.toggle('hidden', !setupMode || !tableState.aligned);
 }
 
@@ -216,7 +216,10 @@ function thumbtip(hand) { return hand?.joints?.['thumb-tip'] || null; }
 function getPinch(hand, id) { const index = fingertip(hand), thumb = thumbtip(hand); if (!index || !thumb) return false; return index.getWorldPosition(new THREE.Vector3()).distanceTo(thumb.getWorldPosition(new THREE.Vector3())) < .028; }
 function fingertipPoint(hand) { return fingertip(hand)?.getWorldPosition(new THREE.Vector3()) || null; }
 function processHands() {
-  for (const [i, hand] of handObjects.entries()) { if (!hand.userData.handHighlightAdded) addHandHighlight(hand); const p = fingertipPoint(hand); if (!p) continue; const pinched = getPinch(hand, i); const was = pinchState.get(i) || false;
+  for (const [i, hand] of handObjects.entries()) {
+    if (hand.userData.handedness && hand.userData.handedness !== 'right') { pinchState.set(i, false); continue; }
+    if (!hand.userData.handHighlightAdded) addHandHighlight(hand);
+    const p = fingertipPoint(hand); if (!p) continue; const pinched = getPinch(hand, i); const was = pinchState.get(i) || false;
     if (setupMode && !tableState.aligned && pinched && !was) { alignTable(p); beginTableDrag(i, p); }
     if (setupMode && tableState.aligned && pinched && !was) {
       const confirmHit = confirmButton.children.find(b => p.distanceTo(b.getWorldPosition(new THREE.Vector3())) < .18);
@@ -238,7 +241,7 @@ renderer.domElement.addEventListener('pointermove', e => { if (!desktopMode || !
 renderer.domElement.addEventListener('pointerup', e => { if (!desktopMode || !dragging) return; finishHold(desktopPoint(e)); });
 document.addEventListener('keydown', e => { if (e.key === 'Delete' && hoverTarget) removeBlock(hoverTarget); });
 
-ui.enter.addEventListener('click', async () => { if (!navigator.xr) { setStatus('WebXR is unavailable in this browser', 'bad'); return; } try { const supported = await navigator.xr.isSessionSupported('immersive-ar'); if (!supported) throw new Error('Immersive AR is not supported'); session = await navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['hand-tracking'], optionalFeatures: ['local-floor', 'dom-overlay'], domOverlay: { root: document.body } }); renderer.xr.setReferenceSpaceType('local-floor'); await renderer.xr.setSession(session); desktopMode = false; setupMode = true; tableState.confirmed = false; tableState.locked = false; tableState.aligned = false; tableState.spawnedInFront = false; ui.hero.classList.add('hidden'); ui.desktop.classList.add('hidden'); setStatus('Hands connected · pinch-drag the tabletop'); updateHelp(); session.addEventListener('end', () => { session = null; tableState.spawnedInFront = false; tableState.aligned = false; tableState.confirmed = false; tableState.locked = false; setupMode = true; ui.hero.classList.remove('hidden'); ui.help.classList.add('hidden'); ui.status.classList.add('hidden'); }); } catch (e) { setStatus(`Could not start Mixed Reality: ${e.message}`, 'bad'); } });
+ui.enter.addEventListener('click', async () => { if (!navigator.xr) { setStatus('WebXR is unavailable in this browser', 'bad'); return; } try { const supported = await navigator.xr.isSessionSupported('immersive-ar'); if (!supported) throw new Error('Immersive AR is not supported'); session = await navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['hand-tracking'], optionalFeatures: ['local-floor', 'dom-overlay'], domOverlay: { root: document.body } }); renderer.xr.setReferenceSpaceType('local-floor'); await renderer.xr.setSession(session); desktopMode = false; setupMode = true; tableState.confirmed = false; tableState.locked = false; tableState.aligned = false; tableState.spawnedInFront = false; ui.hero.classList.add('hidden'); ui.desktop.classList.add('hidden'); setStatus('Right hand connected · pinch-drag the tabletop'); updateHelp(); session.addEventListener('end', () => { session = null; tableState.spawnedInFront = false; tableState.aligned = false; tableState.confirmed = false; tableState.locked = false; setupMode = true; ui.hero.classList.remove('hidden'); ui.help.classList.add('hidden'); ui.status.classList.add('hidden'); }); } catch (e) { setStatus(`Could not start Mixed Reality: ${e.message}`, 'bad'); } });
 ui.preview.addEventListener('click', () => { desktopMode = true; setupMode = false; tableState.aligned = true; tableState.confirmed = true; tableState.y = .35; rebuildTable(); ui.hero.classList.add('hidden'); ui.desktop.classList.remove('hidden'); setStatus('Desktop preview · table ready'); updateHelp(); });
 document.querySelectorAll('[data-action]').forEach(b => b.addEventListener('click', () => adjust(b.dataset.action)));
 ui.confirm.addEventListener('click', () => adjust('confirm'));
@@ -258,5 +261,5 @@ function spawnTableInFront() {
 }
 function animate() { processHands(); renderer.render(scene,camera); if (session && !tableState.spawnedInFront) spawnTableInFront(); }
 renderer.setAnimationLoop(animate);
-for (let i=0;i<2;i++) { const h = renderer.xr.getHand(i); handObjects.push(h); scene.add(h); }
+for (let i=0;i<2;i++) { const h = renderer.xr.getHand(i); h.addEventListener('connected', event => { h.userData.handedness = event.data?.handedness || ''; }); h.addEventListener('disconnected', () => { h.userData.handedness = ''; }); handObjects.push(h); scene.add(h); }
 for (const hand of handObjects) addHandHighlight(hand);
