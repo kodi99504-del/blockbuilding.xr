@@ -40,6 +40,7 @@ The production output is `dist/`.
 - [ ] Confirm the tabletop starts roughly 80 cm in front of the headset, then use pinch-drag for precise placement.
 - [ ] Reload the page to deliberately start a new tabletop setup. The confirmed XR tabletop has no in-world unlock control.
 - [ ] Pinch and hold a tray block, move it over the grid, and release. Confirm the ghost snaps to a cell.
+- [ ] Rest your right wrist, aim at one cell, and curl each finger. The beam should start in the thumb–index gap and the dot should stay on that cell through a pinch and release. Then move your whole hand and check that the dot follows.
 - [ ] Stack a second block on top of an existing block. Confirm blocks never overlap.
 - [ ] Pick up a placed block again and release it in another cell. Test the red REMOVE zone.
 - [ ] Test the unsupported-browser message by opening the page in a browser without immersive AR.
