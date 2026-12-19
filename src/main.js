@@ -58,6 +58,7 @@ let ghost = null;
 let hoverTarget = null;
 let dragging = false;
 let tableDrag = null;
+let nextSpawnColor = 0;
 const occupancy = new Map();
 
 function blockMaterial(color, opacity = 1) {
@@ -208,8 +209,31 @@ function pickNearest(point) {
   if (best?.parent === placed) { const k = best.userData.cell && key(best.userData.cell); if (k) occupancy.set(k, Math.max(0, (occupancy.get(k) || 1) - 1)); }
   return best;
 }
-function startHold(pickPoint, placementPoint = pickPoint) { held = pickNearest(pickPoint); if (!held) return; held.userData.originalPosition = held.position.clone(); held.userData.originalParent = held.parent; const color = held.userData.color; if (held.parent === tray) tray.remove(held); else placed.remove(held); ghost = createBlock(color, { ghost: true }); world.add(ghost); ghost.visible = false; grid.visible = true; updateGhost(placementPoint); dragging = true; }
-function finishHold(point) { if (!held) return; const removeZone = tray.children.find(x => x.userData.removeZone); const removePos = removeZone?.getWorldPosition(new THREE.Vector3()); if (removePos && point.distanceTo(removePos) < .12 && held.userData.originalParent === placed) { held = null; ghost?.removeFromParent(); ghost = null; dragging = false; if (!desktopMode) grid.visible = false; return; } if (ghost?.visible && ghost.userData.valid) { const cell = ghost.userData.cell; const h = ghost.userData.height; held.position.copy(cellWorld(cell, h)); held.userData.cell = cell; held.userData.height = h; placed.add(held); occupancy.set(key(cell), h + 1); } else if (held.userData.originalParent === placed) { held.position.copy(held.userData.originalPosition); placed.add(held); occupancy.set(key(held.userData.cell), (held.userData.height || 0) + 1); } else tray.add(held); held = null; ghost?.removeFromParent(); ghost = null; dragging = false; if (!desktopMode) grid.visible = false; }
+function startHold(pickPoint, placementPoint = pickPoint) {
+  held = pickNearest(pickPoint);
+  if (!held) {
+    if (!localCell(placementPoint)) return;
+    held = createBlock(COLORS[nextSpawnColor], { ghost: false });
+    nextSpawnColor = (nextSpawnColor + 1) % COLORS.length;
+    held.userData.originalParent = null;
+    held.userData.spawnedFromPointer = true;
+  }
+  if (!held.userData.spawnedFromPointer) held.userData.originalParent = held.parent;
+  held.userData.originalPosition = held.position.clone();
+  if (held.parent === tray) tray.remove(held); else if (held.parent === placed) placed.remove(held);
+  const color = held.userData.color;
+  ghost = createBlock(color, { ghost: true }); world.add(ghost); ghost.visible = false; grid.visible = true; updateGhost(placementPoint); dragging = true;
+  setStatus('Block ready · move and release to place');
+}
+function finishHold(point) {
+  if (!held) return;
+  const removeZone = tray.children.find(x => x.userData.removeZone); const removePos = removeZone?.getWorldPosition(new THREE.Vector3());
+  if (removePos && point.distanceTo(removePos) < .12 && held.userData.originalParent === placed) { held = null; ghost?.removeFromParent(); ghost = null; dragging = false; if (!desktopMode) grid.visible = false; return; }
+  if (ghost?.visible && ghost.userData.valid) { const cell = ghost.userData.cell; const h = ghost.userData.height; held.position.copy(cellWorld(cell, h)); held.userData.cell = cell; held.userData.height = h; placed.add(held); occupancy.set(key(cell), h + 1); }
+  else if (held.userData.originalParent === placed) { held.position.copy(held.userData.originalPosition); placed.add(held); occupancy.set(key(held.userData.cell), (held.userData.height || 0) + 1); }
+  else if (held.userData.originalParent === tray) tray.add(held);
+  held = null; ghost?.removeFromParent(); ghost = null; dragging = false; if (!desktopMode) grid.visible = false;
+}
 
 function fingertip(hand) { return hand?.joints?.['index-finger-tip'] || null; }
 function thumbtip(hand) { return hand?.joints?.['thumb-tip'] || null; }
