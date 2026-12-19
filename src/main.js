@@ -46,6 +46,7 @@ const placed = new THREE.Group(); world.add(placed);
 const setupButtons = new THREE.Group(); world.add(setupButtons);
 const persistentButtons = new THREE.Group(); world.add(persistentButtons);
 const confirmButton = new THREE.Group(); world.add(confirmButton);
+const resizeHandle = new THREE.Group(); table.add(resizeHandle);
 const placementCursor = new THREE.Group(); world.add(placementCursor);
 const cursorRing = new THREE.Mesh(new THREE.RingGeometry(.018, .026, 24), new THREE.MeshBasicMaterial({ color: 0x79e4da, transparent: true, opacity: .9, side: THREE.DoubleSide, depthWrite: false }));
 cursorRing.rotation.x = -Math.PI / 2; cursorRing.renderOrder = 15; placementCursor.add(cursorRing);
@@ -63,6 +64,7 @@ let ghost = null;
 let hoverTarget = null;
 let dragging = false;
 let tableDrag = null;
+let tableResize = null;
 let pinchDrag = null;
 let selectedColor = COLORS[0];
 const occupancy = new Map();
@@ -118,19 +120,53 @@ function makeControl(label, action, x, z, parent = setupButtons) {
 }
 
 function rebuildTable() {
-  tableTop.clear(); grid.clear(); setupButtons.clear(); persistentButtons.clear(); confirmButton.clear();
+  tableTop.clear(); grid.clear(); setupButtons.clear(); persistentButtons.clear(); confirmButton.clear(); resizeHandle.clear();
   syncTableTransform();
   const top = new THREE.Mesh(new THREE.BoxGeometry(tableState.width, .018, tableState.depth), new THREE.MeshStandardMaterial({ color: 0x53d4cc, transparent: true, opacity: .22, roughness: .4 }));
+  top.userData.baseWidth = tableState.width; top.userData.baseDepth = tableState.depth;
   top.userData.table = true; tableTop.add(top);
   const lines = new THREE.GridHelper(Math.max(tableState.width, tableState.depth), Math.round(Math.max(tableState.width, tableState.depth) / BLOCK_SIZE), 0x79e4da, 0x4b8b9a);
   lines.scale.set(tableState.width / Math.max(tableState.width, tableState.depth), 1, tableState.depth / Math.max(tableState.width, tableState.depth)); lines.position.y = .012; lines.material.transparent = true; lines.material.opacity = .3; grid.add(lines);
   // The tabletop is positioned by pinching and physically dragging it. Keep one
   // confirmation control in-world, without requiring button presses for placement.
   placeConfirmButton();
+  buildResizeHandle();
   setupButtons.visible = setupMode;
+  resizeHandle.visible = setupMode;
   grid.visible = setupMode || desktopMode;
   placementCursor.visible = tableState.confirmed || desktopMode;
   rebuildTray();
+}
+
+function buildResizeHandle() {
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(.026, 12, 12), new THREE.MeshBasicMaterial({ color: 0xffc857, transparent: true, opacity: .95, depthTest: false, depthWrite: false }));
+  knob.position.set(tableState.width / 2 + .055, .05, 0);
+  knob.userData.resizeHandle = true;
+  knob.renderOrder = 18;
+  resizeHandle.add(knob);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(.036, .004, 8, 24), new THREE.MeshBasicMaterial({ color: 0xfff0b0, transparent: true, opacity: .9, depthTest: false, depthWrite: false }));
+  ring.rotation.x = Math.PI / 2;
+  ring.position.copy(knob.position);
+  ring.renderOrder = 18;
+  resizeHandle.add(ring);
+}
+
+function refreshTableGeometry() {
+  const top = tableTop.children.find(child => child.userData.table);
+  if (top) {
+    top.scale.set(tableState.width / top.userData.baseWidth, 1, tableState.depth / top.userData.baseDepth);
+  }
+  const lines = grid.children[0];
+  if (lines) {
+    const max = Math.max(tableState.width, tableState.depth);
+    lines.scale.set(tableState.width / max, 1, tableState.depth / max);
+  }
+  const knob = resizeHandle.children.find(child => child.userData.resizeHandle);
+  if (knob) {
+    knob.position.x = tableState.width / 2 + .055;
+    resizeHandle.children[1]?.position.copy(knob.position);
+  }
+  confirmButton.position.set(tableState.x, tableState.y + .14, tableState.z + tableState.depth / 2 + .18);
 }
 
 function placeConfirmButton() {
@@ -160,7 +196,7 @@ function rebuildTray() {
 function updateHelp() {
   ui.help.classList.remove('hidden');
   if (setupMode && !tableState.aligned) { ui.helpTitle.textContent = 'Place your tabletop'; ui.helpText.textContent = 'Pinch with your index fingertip just above the table center.'; }
-  else if (setupMode) { ui.helpTitle.textContent = 'Move your tabletop'; ui.helpText.textContent = 'Use your right hand. Pinch anywhere, move your whole hand to position the surface precisely, then release and confirm.'; }
+  else if (setupMode) { ui.helpTitle.textContent = 'Move or resize your tabletop'; ui.helpText.textContent = 'Pinch the yellow handle on the far right edge. Drag sideways to change width, or up/down to change depth. Pinch elsewhere to move the table.'; }
   else { ui.helpTitle.textContent = 'Build with hand pointer'; ui.helpText.textContent = 'Point your right hand at a tabletop cell. Pinch to pick a block, move your hand while pinched, then release to place it.'; }
   ui.confirm.classList.toggle('hidden', !setupMode || !tableState.aligned);
 }
@@ -172,6 +208,34 @@ function beginTableDrag(handIndex, point, hand) {
   const anchor = handAnchorPoint(hand) || point;
   tableDrag = { handIndex, startAnchor: anchor.clone(), startTable: table.position.clone(), startPoint: point.clone(), lastTarget: table.position.clone(), active: false };
   setStatus('Pinch held · move farther to drag');
+}
+
+function beginTableResize(handIndex, hand) {
+  const anchor = handAnchorPoint(hand);
+  if (!anchor) return;
+  tableResize = { handIndex, startAnchor: anchor.clone(), startWidth: tableState.width, startDepth: tableState.depth, width: tableState.width, depth: tableState.depth, active: false };
+  setStatus('Resize handle held · drag sideways or up');
+}
+
+function updateTableResize(hand) {
+  if (!tableResize) return;
+  const anchor = handAnchorPoint(hand);
+  if (!anchor) return;
+  const delta = anchor.clone().sub(tableResize.startAnchor);
+  if (!tableResize.active) {
+    if (delta.length() < TABLE_DRAG_DEADZONE) return;
+    tableResize.active = true;
+    setStatus('Resizing tabletop · release to keep size');
+  }
+  const localDelta = delta.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), -table.rotation.y);
+  const depthMotion = Math.abs(delta.y) > .018 ? delta.y : -localDelta.z;
+  const widthTarget = THREE.MathUtils.clamp(tableResize.startWidth + localDelta.x * 2, .3, 1.4);
+  const depthTarget = THREE.MathUtils.clamp(tableResize.startDepth + depthMotion * 2, .3, 1.2);
+  tableResize.width += (widthTarget - tableResize.width) * .35;
+  tableResize.depth += (depthTarget - tableResize.depth) * .35;
+  tableState.width = tableResize.width;
+  tableState.depth = tableResize.depth;
+  refreshTableGeometry();
 }
 function updateTableDrag(hand, fallbackPoint) {
   if (!tableDrag) return;
@@ -335,15 +399,20 @@ function processHands() {
     const p = fingertipPoint(hand); if (!p) continue; const placement = pointerPoint(hand); const pinched = getPinch(hand, i); const was = pinchState.get(i) || false; const wasSetupMode = setupMode;
     if (setupMode && !tableState.aligned && pinched && !was) { alignTable(p); beginTableDrag(i, p, hand); }
     if (setupMode && tableState.aligned && pinched && !was) {
-      const confirmHit = confirmButton.children.find(b => p.distanceTo(b.getWorldPosition(new THREE.Vector3())) < .18);
-      if (confirmHit) adjust('confirm');
+      const setupPoint = placement || p;
+      const resizeHit = resizeHandle.children.find(b => b.userData.resizeHandle && setupPoint.distanceTo(b.getWorldPosition(new THREE.Vector3())) < .12);
+      const confirmHit = confirmButton.children.find(b => setupPoint.distanceTo(b.getWorldPosition(new THREE.Vector3())) < .18);
+      if (resizeHit) beginTableResize(i, hand);
+      else if (confirmHit) adjust('confirm');
       else {
-        const hit = setupButtons.children.find(b => p.distanceTo(b.getWorldPosition(new THREE.Vector3())) < (b.userData.action === 'confirm' ? .18 : .09));
+        const hit = setupButtons.children.find(b => setupPoint.distanceTo(b.getWorldPosition(new THREE.Vector3())) < (b.userData.action === 'confirm' ? .18 : .09));
         if (hit) adjust(hit.userData.action);
-        else if (!tableDrag) beginTableDrag(i, p, hand);
+        else if (!tableDrag && !tableResize) beginTableDrag(i, p, hand);
       }
     }
+    if (setupMode && tableResize?.handIndex === i && pinched) updateTableResize(hand);
     if (setupMode && tableDrag?.handIndex === i && pinched) updateTableDrag(hand, p);
+    if (setupMode && tableResize?.handIndex === i && !pinched && was) { tableResize = null; setStatus('Table size set'); }
     if (setupMode && tableDrag?.handIndex === i && !pinched && was) { tableDrag = null; placeConfirmButton(); setStatus('Table position set'); }
     if (!wasSetupMode && pinched && !was) {
       if (startHold(p, placement, hand)) beginPinchDrag(i, hand, placement);
@@ -368,7 +437,7 @@ renderer.domElement.addEventListener('pointermove', e => { if (!desktopMode || !
 renderer.domElement.addEventListener('pointerup', e => { if (!desktopMode || !dragging) return; finishHold(desktopPoint(e)); });
 document.addEventListener('keydown', e => { if (e.key === 'Delete' && hoverTarget) removeBlock(hoverTarget); });
 
-ui.enter.addEventListener('click', async () => { if (!navigator.xr) { setStatus('WebXR is unavailable in this browser', 'bad'); return; } try { const supported = await navigator.xr.isSessionSupported('immersive-ar'); if (!supported) throw new Error('Immersive AR is not supported'); session = await navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['hand-tracking'], optionalFeatures: ['local-floor', 'dom-overlay'], domOverlay: { root: document.body } }); renderer.xr.setReferenceSpaceType('local-floor'); await renderer.xr.setSession(session); desktopMode = false; setupMode = true; tableState.confirmed = false; tableState.locked = false; tableState.aligned = false; tableState.spawnedInFront = false; ui.hero.classList.add('hidden'); ui.desktop.classList.add('hidden'); setStatus('Right hand connected · point at the table and pinch'); updateHelp(); session.addEventListener('end', () => { session = null; pinchDrag = null; pointerBeam.visible = false; tableState.spawnedInFront = false; tableState.aligned = false; tableState.confirmed = false; tableState.locked = false; setupMode = true; ui.hero.classList.remove('hidden'); ui.help.classList.add('hidden'); ui.status.classList.add('hidden'); }); } catch (e) { setStatus(`Could not start Mixed Reality: ${e.message}`, 'bad'); } });
+ui.enter.addEventListener('click', async () => { if (!navigator.xr) { setStatus('WebXR is unavailable in this browser', 'bad'); return; } try { const supported = await navigator.xr.isSessionSupported('immersive-ar'); if (!supported) throw new Error('Immersive AR is not supported'); session = await navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['hand-tracking'], optionalFeatures: ['local-floor', 'dom-overlay'], domOverlay: { root: document.body } }); renderer.xr.setReferenceSpaceType('local-floor'); await renderer.xr.setSession(session); desktopMode = false; setupMode = true; tableState.confirmed = false; tableState.locked = false; tableState.aligned = false; tableState.spawnedInFront = false; ui.hero.classList.add('hidden'); ui.desktop.classList.add('hidden'); setStatus('Right hand connected · point at the table and pinch'); updateHelp(); session.addEventListener('end', () => { session = null; pinchDrag = null; tableResize = null; pointerBeam.visible = false; tableState.spawnedInFront = false; tableState.aligned = false; tableState.confirmed = false; tableState.locked = false; setupMode = true; ui.hero.classList.remove('hidden'); ui.help.classList.add('hidden'); ui.status.classList.add('hidden'); }); } catch (e) { setStatus(`Could not start Mixed Reality: ${e.message}`, 'bad'); } });
 ui.preview.addEventListener('click', () => { desktopMode = true; setupMode = false; tableState.aligned = true; tableState.confirmed = true; tableState.y = .35; rebuildTable(); ui.hero.classList.add('hidden'); ui.desktop.classList.remove('hidden'); setStatus('Desktop preview · table ready'); updateHelp(); });
 document.querySelectorAll('[data-action]').forEach(b => b.addEventListener('click', () => adjust(b.dataset.action)));
 ui.confirm.addEventListener('click', () => adjust('confirm'));
